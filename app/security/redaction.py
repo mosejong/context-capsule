@@ -86,12 +86,17 @@ def redact_secrets(text: str) -> SanitizedText:
     redacted = text
     count = 0
     for pattern in SECRET_PATTERNS:
-        redacted, replacements = pattern.subn(SECRET_PLACEHOLDER, redacted)
+        redacted, replacements = pattern.subn(_placeholder_keeping_lines, redacted)
         count += replacements
     generic_result = redact_generic_credential_assignments(redacted)
     redacted = generic_result.text
     count += generic_result.secret_count
     return SanitizedText(text=redacted, secret_count=count)
+
+
+def _placeholder_keeping_lines(match: re.Match[str]) -> str:
+    """Keep the line count, so later lines keep their real line numbers."""
+    return SECRET_PLACEHOLDER + "\n" * match.group(0).count("\n")
 
 
 def redact_generic_credential_assignments(text: str) -> SanitizedText:
@@ -154,21 +159,18 @@ def redact_assignment_value(value: str) -> str:
 
 
 def redact_prompt_injection_lines(text: str) -> SanitizedText:
-    lines = text.splitlines()
     redacted_lines: list[str] = []
     count = 0
-    for line in lines:
+    for raw_line in text.splitlines(keepends=True):
+        line = raw_line.splitlines()[0]
+        ending = raw_line[len(line) :]
         if is_prompt_injection_line(line):
-            redacted_lines.append(PROMPT_INJECTION_PLACEHOLDER)
+            line = PROMPT_INJECTION_PLACEHOLDER
             count += 1
-        else:
-            redacted_lines.append(line)
+        # Form feeds and similar stay as they are: turning them into "\n" would shift line numbers.
+        redacted_lines.append(line + ("\n" if ending in {"\r\n", "\r"} else ending))
 
-    if not lines:
-        return SanitizedText(text=text)
-
-    trailing_newline = "\n" if text.endswith("\n") else ""
-    return SanitizedText(text="\n".join(redacted_lines) + trailing_newline, prompt_injection_count=count)
+    return SanitizedText(text="".join(redacted_lines), prompt_injection_count=count)
 
 
 def is_prompt_injection_line(line: str) -> bool:

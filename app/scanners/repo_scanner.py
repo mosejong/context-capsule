@@ -128,7 +128,8 @@ def scan_repo_with_report(
                     )
                 )
                 break
-            raw_content = path.read_text(encoding="utf-8", errors="ignore")
+            # utf-8-sig: a leading BOM would hide a credential on the first line from redaction.
+            raw_content = path.read_text(encoding="utf-8-sig", errors="ignore")
             content = sanitize_untrusted_text(raw_content).text
         except OSError:
             skipped_file_count += 1

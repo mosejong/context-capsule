@@ -11,15 +11,20 @@ from app.adapters.github_issue_adapter import GitHubIssueAdapterError, create_is
 from app.analyzers.meeting_analyzer import analyze_project_health, analyze_project_kickoff, analyze_scrum_notes
 from app.generators.feedback_template_generator import build_feedback_template
 from app.generators.output_writer import slugify
+from app.retrievers.passage_retriever import Aliases, PassageIndex, load_aliases
 from app.retrievers.persistent_index import build_retrieval_index, default_index_path
-from app.scanners.repo_scanner import scan_repo
-from app.schemas.capsule_schema import BetaFeedback, HandoffTarget, RetrievalMode
+from app.scanners.repo_scanner import scan_repo, scan_repo_with_report
+from app.schemas.capsule_schema import BetaFeedback, FileKind, HandoffTarget, RetrievalMode
 from app.schemas.harness_schema import CheckResult
+from app.security.redaction import redact_secrets
 from app.services.capsule_service import generate_capsule_result, summarize_generation_result
 from app.services.doctor_service import build_doctor_report
 from app.services.feedback_service import review_feedback, save_beta_feedback, save_feedback_review
 from app.services.harness_service import load_task_contract, verify_task_contract
 from app.version import __version__
+
+# Decision logs grow far beyond the default scan limit for code tasks.
+ASK_MAX_FILE_SIZE = 2_000_000
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -67,6 +72,17 @@ def build_parser() -> argparse.ArgumentParser:
     index.add_argument("--repo-path", default=".", help="Local repository path to scan.")
     index.add_argument("--index-path", type=Path, help="Optional path for retrieval_index.json.")
     index.add_argument("--json", action="store_true", help="Print machine-readable JSON output.")
+
+    ask = subparsers.add_parser(
+        "ask",
+        help="Find the document lines that answer a plain-language question.",
+    )
+    ask.add_argument("question", help='Question in plain words, e.g. "백업은 며칠 보관해?"')
+    ask.add_argument("--repo-path", default=".", help="Folder whose documents are searched.")
+    ask.add_argument("--top-k", type=positive_int, default=5, help="Number of passages to show.")
+    ask.add_argument("--aliases", type=Path, help="JSON file with your own names and synonyms. Keep private names there.")
+    ask.add_argument("--max-chars", type=positive_int, default=300, help="Longest excerpt shown per passage.")
+    ask.add_argument("--json", action="store_true", help="Print the passages as JSON.")
 
     doctor = subparsers.add_parser(
         "doctor",
@@ -214,6 +230,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "index":
         return run_index(args)
 
+    if args.command == "ask":
+        return run_ask(args)
+
     if args.command == "doctor":
         return run_doctor(args)
 
@@ -243,6 +262,13 @@ def main(argv: list[str] | None = None) -> int:
 
     parser.error(f"Unknown command: {args.command}")
     return 2
+
+
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
 
 
 def configure_stdio() -> None:
@@ -319,6 +345,38 @@ def run_index(args: argparse.Namespace) -> int:
         print(f"Files: {data['file_count']}")
         print(f"Chunks: {data['chunk_count']}")
         print("Use: python -m app.cli generate --repo-path . --task \"...\" --retriever indexed")
+    return 0
+
+
+def run_ask(args: argparse.Namespace) -> int:
+    try:
+        aliases = load_aliases(args.aliases) if args.aliases else Aliases()
+        report = scan_repo_with_report(Path(args.repo_path), max_file_size=ASK_MAX_FILE_SIZE)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    # File names are printed too, so they go through the same redaction as the text.
+    documents = [
+        ("/".join(redact_secrets(part).text for part in item.path.split("/")), item.content)
+        for item in report.files
+        if item.kind == FileKind.DOC
+    ]
+    index = PassageIndex(documents, aliases)
+    passages = index.search(args.question, args.top_k)
+    if report.truncated:
+        print("warning: the folder is too large; some documents were not searched.", file=sys.stderr)
+    if args.json:
+        items = [{**asdict(item), "text": index.excerpt(item, args.question, args.max_chars)} for item in passages]
+        data = {"document_count": len(documents), "truncated": report.truncated, "passages": items}
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    if not passages:
+        print(f"No matching passage in {len(documents)} documents.")
+        return 0
+    for number, item in enumerate(passages, 1):
+        print(f"{number}. {item.path}:{item.start_line}" + (f"  [{item.heading}]" if item.heading else ""))
+        print(f"   {index.excerpt(item, args.question, args.max_chars)}")
     return 0
 
 
