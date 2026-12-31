@@ -263,6 +263,23 @@ body {
   background: #fef2f2;
 }
 
+.verdict-stale {
+  border-style: dashed;
+}
+
+.stale-notice.hidden {
+  display: none;
+}
+
+.stale-notice {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  background: #fffbeb;
+  font-weight: 700;
+}
+
 label {
   display: block;
   margin: 12px 0;

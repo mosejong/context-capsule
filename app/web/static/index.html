@@ -173,7 +173,8 @@ secret/env 값을 읽거나 출력하지 말 것
   "task": "README 수정",
   "allowed_paths": ["README.md"],
   "forbidden_paths": [".env", "**/auth/**"],
-  "approval_required": false
+  "approval_required": false,
+  "scope_confirmed": false
 }</textarea>
         </label>
         <label>
@@ -210,6 +211,11 @@ secret/env 값을 읽거나 출력하지 말 것
             <input id="verify-approval" type="checkbox" />
             필요한 사람 승인을 받았습니다
           </label>
+          <label class="checkbox-label">
+            <input id="verify-scope-confirmed" type="checkbox" />
+            바뀐 파일 목록을 직접 보고 작업 범위로 확인했습니다
+          </label>
+          <span class="hint">계약이나 파일 목록을 고치면 확인 표시가 풀립니다. 범위를 직접 고정하려면 allowed_paths에 파일을 적고 scope_confirmed와 strict_scope를 모두 true로 두세요. 고정한 계약에서는 이 표시가 범위를 넓히지 않습니다.</span>
         </div>
         <button class="primary" id="verify-submit">작업 결과 검증하기</button>
       </section>

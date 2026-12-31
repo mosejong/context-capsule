@@ -72,7 +72,9 @@ def build_task_contract(
         forbidden_rules=forbidden_rules or [],
         acceptance_criteria=execution_packet.acceptance_criteria,
         approval_required=approval_required,
-        strict_scope=bool(allowed_paths),
+        # 추천이 비어 있어도 켠다. 사람이 나중에 허용 파일을 적고 범위를 고정하면 그대로 지켜져야 한다.
+        strict_scope=True,
+        scope_confirmed=False,
     )
 
 
@@ -81,13 +83,20 @@ def verify_task_contract(
     changed_paths: list[str],
     check_results: list[CheckResult] | None = None,
     approval_granted: bool = False,
+    scope_confirmed: bool = False,
 ) -> VerificationResult:
-    normalized_paths = unique(normalize_path(path) for path in changed_paths if path.strip())
-    results_by_name = {result.name: result for result in (check_results or [])}
+    # 원본 표기를 먼저 본다. 줄이고 나면 ``/tmp/a.py``나 ``docs/new/.``도 저장소 안 파일처럼 보인다.
+    problems = {
+        (raw.strip() if problem else normalize_path(raw)): problem
+        for raw, problem in ((raw, path_problem(raw)) for raw in changed_paths if raw.strip())
+    }
+    normalized_paths = list(problems)
+    results_by_name = merge_check_results(check_results or [])
     violations: list[ContractViolation] = []
+    unconfirmed_paths: list[str] = []
 
     for path in normalized_paths:
-        if matches_forbidden(path, contract.forbidden_paths):
+        if matches_forbidden(normalize_path(path) if problems[path] else path, contract.forbidden_paths):
             violations.append(
                 ContractViolation(
                     kind="forbidden_path",
@@ -95,6 +104,19 @@ def verify_task_contract(
                     message=f"금지 경로가 변경 목록에 포함됐습니다: {path}",
                 )
             )
+            continue
+        if problems[path]:
+            violations.append(
+                ContractViolation(
+                    kind="outside_scope",
+                    path=path,
+                    message=f"{problems[path]} 저장소 맨 위부터 적은 파일 경로를 하나씩 적으세요: {path}",
+                )
+            )
+            continue
+        if not contract.scope_confirmed:
+            if not scope_confirmed and not matches_allowed(path, contract.allowed_paths):
+                unconfirmed_paths.append(path)
             continue
         if contract.strict_scope and contract.allowed_paths and not matches_allowed(path, contract.allowed_paths):
             violations.append(
@@ -129,6 +151,7 @@ def verify_task_contract(
     ]
     if not normalized_paths:
         missing_checks.insert(0, "changed_paths")
+    scope_pending = not contract.scope_confirmed and not scope_confirmed
     blocked = any(
         violation.kind in {"forbidden_path", "outside_scope", "approval_missing", "check_failed"}
         for violation in violations
@@ -136,9 +159,14 @@ def verify_task_contract(
     if blocked:
         verdict = "BLOCKED"
         next_action = "위반 파일을 되돌리거나 사람 승인을 받고, 실패한 검증을 다시 실행하세요."
-    elif missing_checks:
+    elif missing_checks or scope_pending:
         verdict = "WARN"
-        next_action = f"아직 실행하지 않은 검증을 완료하세요: {', '.join(missing_checks)}"
+        steps = []
+        if scope_pending:
+            steps.append("자동으로 추천한 범위는 아직 사람이 확인하지 않았습니다. 바뀐 파일 목록을 직접 보고 작업 범위로 확인하세요")
+        if missing_checks:
+            steps.append(f"아직 실행하지 않은 검증을 완료하세요: {', '.join(missing_checks)}")
+        next_action = ". ".join(steps)
     else:
         verdict = "PASS"
         next_action = "계약 범위와 필수 검증을 통과했습니다. 변경 내용을 사람이 최종 검토하세요."
@@ -147,12 +175,14 @@ def verify_task_contract(
         verdict=verdict,
         changed_paths=normalized_paths,
         violations=violations,
+        unconfirmed_paths=unconfirmed_paths,
         check_results=list(results_by_name.values()),
         missing_checks=missing_checks,
         next_action=next_action,
         summary=(
             f"변경 파일 {len(normalized_paths)}개, 위반 {len(violations)}개, "
             f"미실행 검증 {len(missing_checks)}개"
+            + (f", 추천 범위 밖(확인 필요) {len(unconfirmed_paths)}개" if scope_pending else "")
         ),
     )
 
@@ -211,6 +241,10 @@ def matches_forbidden(normalized: str, patterns: list[str]) -> bool:
     적힌 그대로와 소문자로 바꾼 것을 모두 보고, 맨 앞 ``/``는 개수와 상관없이 무시한다.
     """
     path = normalized.lstrip("/")
+    # Windows는 ``.env::$DATA``, ``.env.``을 ``.env``와 같은 파일로 연다.
+    plain = re.sub(r"(?<=[^/. ])[. ]+(?=/|$)", "", re.sub(r"(?<=[^/]):[^/]*", "", path))
+    if plain != path and matches_forbidden(plain, patterns):
+        return True
     for pattern in patterns:
         rule = collapse_path(normalize_path(pattern).lstrip("/"))
         if not rule:
@@ -243,6 +277,31 @@ def glob_regex(pattern: str) -> str:
         else:
             regex += re.escape(part)
     return f"(?s:{regex})"
+
+
+def path_problem(raw: str) -> str | None:
+    """바뀐 파일 하나로 볼 수 없는 표기면 이유를 돌려준다. 줄이기 전 원본을 받는다."""
+    cleaned = raw.strip().replace("\\", "/")
+    if cleaned.startswith("/") or re.match(r"[A-Za-z]:", cleaned):
+        return "저장소 기준이 아닌 절대 경로입니다."
+    if ":" in cleaned:
+        return "콜론(:)이 든 경로는 다른 파일을 가리킬 수 있습니다."
+    if cleaned.rsplit("/", 1)[-1] in {"", ".", ".."}:
+        return "폴더라서 안에 무엇이 바뀌었는지 알 수 없습니다."
+    if normalize_path(cleaned).startswith("../"):
+        return "저장소 밖 경로입니다."
+    return None
+
+
+def merge_check_results(check_results: list[CheckResult]) -> dict[str, CheckResult]:
+    """같은 이름의 결과가 여러 개면 가장 나쁜 것을 남긴다. 실패 기록이 뒤에 온 통과로 지워지면 안 된다."""
+    severity = {"passed": 0, "not_run": 1, "failed": 2}
+    merged: dict[str, CheckResult] = {}
+    for result in check_results:
+        kept = merged.get(result.name)
+        if kept is None or severity[result.status] > severity[kept.status]:
+            merged[result.name] = result
+    return merged
 
 
 def is_absolute_location(path: str) -> bool:

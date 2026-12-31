@@ -1,4 +1,9 @@
+import json
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 
 def test_fastapi_ui_shows_loading_in_result_area():
@@ -118,3 +123,24 @@ def test_fastapi_ui_shows_workflow_graph_trace():
     assert ".graph-needs_input" in styles
     assert ".status-blocked" in styles
     assert ".status-needs_input" in styles
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node가 없으면 화면 코드를 실행할 수 없다")
+def test_editing_the_contract_or_file_list_clears_the_confirmation():
+    completed = subprocess.run(
+        ["node", "tests/web_confirmation_state.js", "app/web/static/app.js"], capture_output=True, text=True, encoding="utf-8", timeout=60
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    sent = json.loads(completed.stdout)
+    assert sent == {
+        "checked": [True, True],
+        "file_list_edited": [False, True],
+        "confirmed_again": [True, True],
+        "contract_edited": [False, False],
+        "fresh_pass": ["PASS", "PASS", False, "verdict-pass"],
+        "pass_then_edited": ["다시 검증 필요", "지난 판정", True, "verdict-stale"],
+        "verified_again": ["PASS", "PASS", False, "verdict-pass"],
+        "edited_while_waiting": ["다시 검증 필요", "지난 판정", True, "verdict-stale"],
+        "verified_after_late_answer": ["PASS", "PASS", False, "verdict-pass"],
+    }

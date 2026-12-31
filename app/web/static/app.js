@@ -16,6 +16,7 @@ const feedbackStatus = document.querySelector("#feedback-status");
 let currentMode = "work";
 let lastPayload = null;
 let lastResult = null;
+let verifyRevision = 0;
 
 const loadingSteps = [
   "입력 내용을 정리하고 있습니다.",
@@ -42,6 +43,14 @@ document.querySelector("#kickoff-submit").addEventListener("click", () => runReq
 document.querySelector("#health-submit").addEventListener("click", () => runRequest("health"));
 document.querySelector("#feedback-review-submit").addEventListener("click", () => runRequest("feedback"));
 document.querySelector("#verify-submit").addEventListener("click", () => runRequest("verify"));
+// 확인은 지금 보이는 계약과 파일 목록에만 해당한다. 내용이 바뀌면 다시 확인받는다.
+document.querySelector("#verify-contract").addEventListener("input", () => clearChecks("#verify-scope-confirmed", "#verify-approval"));
+document.querySelector("#verify-paths").addEventListener("input", () => clearChecks("#verify-scope-confirmed"));
+// 화면의 판정은 검증을 누른 순간의 입력에 대한 것이다. 그 뒤 무엇이든 고치면 지난 판정임을 알린다.
+panels.verify.addEventListener("input", () => {
+  verifyRevision += 1;
+  markVerdictStale();
+});
 document.querySelector("#feedback-submit").addEventListener("click", submitFeedback);
 
 async function runRequest(mode) {
@@ -49,6 +58,7 @@ async function runRequest(mode) {
   feedbackBox.classList.add("hidden");
   try {
     const payload = payloadFor(mode);
+    const revision = verifyRevision;
     const response = await fetch(endpointFor(mode), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -61,6 +71,7 @@ async function runRequest(mode) {
     lastPayload = payload;
     lastResult = data;
     renderResult(mode, data);
+    if (mode === "verify" && revision !== verifyRevision) markVerdictStale();
     if (mode !== "feedback") {
       showFeedbackBox();
     }
@@ -147,11 +158,27 @@ function payloadFor(mode) {
         { name: "acceptance_criteria_review", status: value("#verify-acceptance-check") },
       ],
       approval_granted: document.querySelector("#verify-approval").checked,
+      scope_confirmed: document.querySelector("#verify-scope-confirmed").checked,
     };
   }
   return {
     feedback_root: value("#feedback-root") || "outputs/feedback",
   };
+}
+
+function clearChecks(...selectors) {
+  selectors.forEach((selector) => {
+    document.querySelector(selector).checked = false;
+  });
+}
+
+function markVerdictStale() {
+  const notice = document.querySelector("#verdict-stale");
+  if (!notice) return;
+  notice.classList.remove("hidden");
+  document.querySelector("#verdict-card").className = "verification-card verdict-stale";
+  document.querySelector("#verdict-title").textContent = "다시 검증 필요";
+  document.querySelector("#verdict-metric").textContent = "지난 판정";
 }
 
 function value(selector) {
@@ -171,9 +198,10 @@ function renderVerification(data) {
   const verdictClass = String(data.verdict || "WARN").toLowerCase();
   result.className = "result";
   result.innerHTML = `
-    <section class="verification-card verdict-${escapeHtml(verdictClass)}">
+    <p id="verdict-stale" class="stale-notice hidden" role="status">검증한 뒤 입력이 바뀌었습니다. 아래는 바꾸기 전 입력의 결과이니 다시 검증하세요.</p>
+    <section id="verdict-card" class="verification-card verdict-${escapeHtml(verdictClass)}">
       <span>Task Contract Verifier</span>
-      <h2>${escapeHtml(data.verdict)}</h2>
+      <h2 id="verdict-title">${escapeHtml(data.verdict)}</h2>
       <p>${escapeHtml(data.summary)}</p>
       <p><strong>다음 행동:</strong> ${escapeHtml(data.next_action)}</p>
     </section>
@@ -181,12 +209,13 @@ function renderVerification(data) {
       <div class="metric"><span>변경 파일</span><strong>${(data.changed_paths || []).length}</strong></div>
       <div class="metric"><span>위반</span><strong>${(data.violations || []).length}</strong></div>
       <div class="metric"><span>미실행 검증</span><strong>${(data.missing_checks || []).length}</strong></div>
-      <div class="metric"><span>판정</span><strong>${escapeHtml(data.verdict)}</strong></div>
+      <div class="metric"><span>판정</span><strong id="verdict-metric">${escapeHtml(data.verdict)}</strong></div>
     </div>
     <h3>변경 파일</h3>
     ${fileNameList(data.changed_paths)}
     <h3>계약 위반</h3>
     ${verificationViolations(data.violations)}
+    ${(data.unconfirmed_paths || []).length ? `<h3>추천 범위 밖 파일(확인 필요)</h3>${fileNameList(data.unconfirmed_paths)}` : ""}
     <h3>미실행 검증</h3>
     ${list(data.missing_checks)}
   `;

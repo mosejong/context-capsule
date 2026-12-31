@@ -188,8 +188,11 @@ CLI 예시:
   --check scope_review=passed `
   --check test_or_run_result=passed `
   --check acceptance_criteria_review=passed `
+  --scope-confirmed `
   --json
 ```
+
+자동으로 만든 계약의 허용 파일은 추천일 뿐입니다. 바뀐 파일 목록을 직접 본 뒤 `--scope-confirmed`를 붙이세요. 붙이지 않으면 `PASS`가 나오지 않습니다. 이 규칙은 새로 자동 생성한 계약에 적용됩니다. 예전 계약이나 범위를 고정한 계약(`allowed_paths`에 파일을 적고 `scope_confirmed`와 `strict_scope`를 모두 `true`로 둔 계약)은 확인 표시가 필요 없고, 붙여도 범위가 넓어지지 않습니다.
 
 검증기는 파일을 수정하거나 명령을 실행하지 않습니다. 전달받은 변경 경로와 검증 증거를 계약에 대조해 `PASS`, `WARN`, `BLOCKED`로 판정합니다.
 

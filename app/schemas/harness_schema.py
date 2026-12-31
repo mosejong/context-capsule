@@ -23,6 +23,8 @@ class TaskContract(BaseModel):
     )
     approval_required: bool = False
     strict_scope: bool = True
+    # False means allowed_paths are search suggestions that no person has confirmed yet.
+    scope_confirmed: bool = True
     source: str = "context_capsule"
 
 
@@ -42,6 +44,7 @@ class VerificationResult(BaseModel):
     verdict: VerificationVerdict
     changed_paths: list[str] = Field(default_factory=list)
     violations: list[ContractViolation] = Field(default_factory=list)
+    unconfirmed_paths: list[str] = Field(default_factory=list)
     check_results: list[CheckResult] = Field(default_factory=list)
     missing_checks: list[str] = Field(default_factory=list)
     next_action: str

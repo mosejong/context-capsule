@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app.web.server import app
@@ -76,6 +77,7 @@ def test_fastapi_work_handoff_api_returns_relevant_files(tmp_path):
     assert data["guided_result"]["reading_order"][:5] == ["요약", "추천 첫 행동", "근거 파일", "충돌/위험", "복붙 프롬프트"]
     assert data["graph_trace"]["workflow"] == "work_handoff"
     assert data["task_contract"]["allowed_paths"] == ["README.md"]
+    assert data["task_contract"]["scope_confirmed"] is False
     assert data["graph_trace"]["steps"][0]["node_id"] == "scan_repository"
     assert any(step["node_id"] == "review_gate" for step in data["graph_trace"]["steps"])
 
@@ -198,3 +200,51 @@ def test_fastapi_feedback_review_api_returns_priorities(tmp_path, monkeypatch):
     assert data["feedback_count"] == 1
     assert data["next_patch_priorities"]
     assert data["regression_test_candidates"]
+
+
+def test_fastapi_verifier_confirms_suggested_scope():
+    body = {
+        "contract": {"task": "t", "allowed_paths": ["app/a.py"], "scope_confirmed": False},
+        "changed_paths": ["app/b.py"],
+        "check_results": [
+            {"name": name, "status": "passed"}
+            for name in ("scope_review", "test_or_run_result", "acceptance_criteria_review")
+        ],
+    }
+
+    waiting = client.post("/api/verify-contract", json=body).json()
+    confirmed = client.post("/api/verify-contract", json={**body, "scope_confirmed": True}).json()
+
+    assert (waiting["verdict"], waiting["unconfirmed_paths"]) == ("WARN", ["app/b.py"])
+    assert confirmed["verdict"] == "PASS"
+    page = client.get("/").text
+    script = client.get("/static/app.js").text
+    assert 'id="verify-scope-confirmed"' in page
+    assert '#verify-scope-confirmed").checked' in script
+
+
+@pytest.mark.parametrize("path", ["/tmp/outside.py", "docs/new-folder/.", ".env::$DATA"])
+def test_fastapi_verify_blocks_paths_that_hide_another_file(path):
+    body = {
+        "contract": {"task": "t", "forbidden_paths": [".env"], "scope_confirmed": False},
+        "changed_paths": [path],
+        "check_results": [
+            {"name": name, "status": "passed"}
+            for name in ("scope_review", "test_or_run_result", "acceptance_criteria_review")
+        ],
+        "scope_confirmed": True,
+    }
+
+    assert client.post("/api/verify-contract", json=body).json()["verdict"] == "BLOCKED"
+
+
+def test_fastapi_verify_keeps_a_failed_check_when_a_pass_follows():
+    names = ("scope_review", "test_or_run_result", "acceptance_criteria_review")
+    body = {
+        "contract": {"task": "t", "scope_confirmed": False},
+        "changed_paths": ["app/a.py"],
+        "check_results": [{"name": names[0], "status": "failed"}] + [{"name": name, "status": "passed"} for name in names],
+        "scope_confirmed": True,
+    }
+
+    assert client.post("/api/verify-contract", json=body).json()["verdict"] == "BLOCKED"

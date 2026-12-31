@@ -87,6 +87,7 @@ class ContractVerifyRequest(BaseModel):
     changed_paths: list[str] = Field(default_factory=list)
     check_results: list[CheckResult] = Field(default_factory=list)
     approval_granted: bool = False
+    scope_confirmed: bool = False
 
 
 @app.get("/")
@@ -220,5 +221,6 @@ def verify_contract(request: ContractVerifyRequest) -> dict:
         request.changed_paths,
         check_results=request.check_results,
         approval_granted=request.approval_granted,
+        scope_confirmed=request.scope_confirmed,
     )
     return result.model_dump(mode="json")

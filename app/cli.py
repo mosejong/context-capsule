@@ -199,6 +199,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Check evidence as name=passed, name=failed, or name=not_run. Repeatable.",
     )
     verify.add_argument("--approval-granted", action="store_true", help="Record that required human approval was granted.")
+    verify.add_argument(
+        "--scope-confirmed",
+        action="store_true",
+        help="Record that a person reviewed the changed files and accepts them as the task scope. "
+        "Only affects contracts whose allowed paths are unconfirmed suggestions.",
+    )
     verify.add_argument("--json", action="store_true", help="Print machine-readable JSON output.")
     return parser
 
@@ -356,6 +362,7 @@ def run_verify(args: argparse.Namespace) -> int:
             changed_paths,
             check_results=check_results,
             approval_granted=args.approval_granted,
+            scope_confirmed=args.scope_confirmed,
         )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -370,6 +377,8 @@ def run_verify(args: argparse.Namespace) -> int:
         print(result.summary)
         for violation in result.violations:
             print(f"[{violation.kind}] {violation.message}")
+        for path in result.unconfirmed_paths:
+            print(f"[scope_unconfirmed] {path}")
         print(f"Next: {result.next_action}")
     return 0 if result.verdict == "PASS" else 1
 

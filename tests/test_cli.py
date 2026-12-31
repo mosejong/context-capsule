@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from app.cli import main
 
 
@@ -98,6 +100,7 @@ def test_cli_generate_save_json_then_create_issue(tmp_path, capsys):
     assert generated["task_contract"]["allowed_paths"]
     saved_contract = json.loads((output_dir / "TASK_CONTRACT.json").read_text(encoding="utf-8"))
     assert saved_contract["task"] == "Create a login API handoff packet"
+    assert saved_contract["scope_confirmed"] is False
     assert "Ownership Check" in (output_dir / "GITHUB_ISSUE.md").read_text(encoding="utf-8")
 
     exit_code = main(["create-issue", str(output_dir), "--repo", "mosejong/context-capsule", "--json"])
@@ -372,3 +375,51 @@ def test_cli_feedback_review_save_writes_packet(tmp_path, capsys):
     data = json.loads(captured.out)
     assert data["saved_output_dir"]
     assert (Path(data["saved_output_dir"]) / "FEEDBACK_REVIEW.md").exists()
+
+
+def test_cli_verify_asks_a_person_to_confirm_suggested_scope(tmp_path, capsys):
+    contract_path = tmp_path / "TASK_CONTRACT.json"
+    contract_path.write_text(
+        json.dumps({"task": "t", "allowed_paths": ["app/a.py"], "scope_confirmed": False}), encoding="utf-8"
+    )
+    args = [
+        "verify", "--contract", str(contract_path),
+        "--changed-file", "app/a.py", "--changed-file", "app/b.py",
+        "--check", "scope_review=passed",
+        "--check", "test_or_run_result=passed",
+        "--check", "acceptance_criteria_review=passed",
+    ]
+
+    assert main(args) == 1
+    output = capsys.readouterr().out
+    assert "Verdict: WARN" in output
+    assert "[scope_unconfirmed] app/b.py" in output
+
+    assert main([*args, "--scope-confirmed", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["verdict"] == "PASS"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--changed-file", "/tmp/outside.py"],
+        ["--changed-file", "docs/new-folder/."],
+        ["--changed-file", ".env::$DATA"],
+        ["--changed-file", "app/a.py", "--check", "test_or_run_result=failed", "--check", "test_or_run_result=passed"],
+    ],
+)
+def test_cli_verify_blocks_hidden_paths_and_overwritten_failures(tmp_path, capsys, extra):
+    contract_path = tmp_path / "TASK_CONTRACT.json"
+    contract_path.write_text(json.dumps({"task": "t", "forbidden_paths": [".env"], "scope_confirmed": False}), encoding="utf-8")
+
+    main(
+        [
+            "verify", "--contract", str(contract_path), "--scope-confirmed", "--json",
+            "--check", "scope_review=passed",
+            "--check", "test_or_run_result=passed",
+            "--check", "acceptance_criteria_review=passed",
+            *extra,
+        ]
+    )
+
+    assert json.loads(capsys.readouterr().out)["verdict"] == "BLOCKED"
